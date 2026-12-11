@@ -16,7 +16,7 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261211161517_AddIdentityAuthentication";
+    public override string LastMigrationId => "20261211211717_AddParticipantRegistrations";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -167,6 +167,34 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
 
                         t.HasCheckConstraint("CK_Events_StartBeforeEnd", "[StartDateTime] < [EndDateTime]");
                     });
+            });
+
+        modelBuilder.Entity("CampusEvents.Models.Registration", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("datetime2");
+
+                b.Property<int>("EventId")
+                    .HasColumnType("int");
+
+                b.Property<string>("UserId")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(450)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("EventId");
+
+                b.HasIndex("UserId", "EventId")
+                    .IsUnique();
+
+                b.ToTable("Registrations");
             });
 
         modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRole", b =>
@@ -321,6 +349,25 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Organizer");
             });
 
+        modelBuilder.Entity("CampusEvents.Models.Registration", b =>
+            {
+                b.HasOne("CampusEvents.Models.Event", "Event")
+                    .WithMany("Registrations")
+                    .HasForeignKey("EventId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("CampusEvents.Models.ApplicationUser", "User")
+                    .WithMany("Registrations")
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Event");
+
+                b.Navigation("User");
+            });
+
         modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<string>", b =>
             {
                 b.HasOne("Microsoft.AspNetCore.Identity.IdentityRole", null)
@@ -375,11 +422,18 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
         modelBuilder.Entity("CampusEvents.Models.ApplicationUser", b =>
             {
                 b.Navigation("OrganizedEvents");
+
+                b.Navigation("Registrations");
             });
 
         modelBuilder.Entity("CampusEvents.Models.Category", b =>
             {
                 b.Navigation("Events");
+            });
+
+        modelBuilder.Entity("CampusEvents.Models.Event", b =>
+            {
+                b.Navigation("Registrations");
             });
 #pragma warning restore 612, 618
     }
