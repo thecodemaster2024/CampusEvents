@@ -4,6 +4,13 @@
 	ViewData["Title"] = Model.Title;
 }
 
+@if (Model.Status == CampusEvents.Models.EventStatus.Cancelled)
+{
+	<p class="error-message" role="status">
+		This Event has been cancelled.
+	</p>
+}
+
 <article class="event-detail">
 	<header>
 		<h1>@Model.Title</h1>
