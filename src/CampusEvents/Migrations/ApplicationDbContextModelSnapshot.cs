@@ -16,7 +16,7 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261211211717_AddParticipantRegistrations";
+    public override string LastMigrationId => "20261211223955_EnforceCategoryNameUniqueness";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -106,9 +106,14 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<string>("Name")
                     .IsRequired()
-                    .HasColumnType("nvarchar(max)");
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)")
+                    .UseCollation("SQL_Latin1_General_CP1_CI_AS");
 
                 b.HasKey("Id");
+
+                b.HasIndex("Name")
+                    .IsUnique();
 
                 b.ToTable("Categories");
             });
