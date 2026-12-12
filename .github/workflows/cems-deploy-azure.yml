@@ -43,9 +43,9 @@ jobs:
       - name: Authenticate to Azure with OpenID Connect
         uses: azure/login@v3
         with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          client-id: ${{ secrets.AZURE_CLIENT_ID || secrets.AZUREAPPSERVICE_CLIENTID_94ABD3F5B9C84C0F8EC54CE3A7A50F90 }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID || secrets.AZUREAPPSERVICE_TENANTID_B5B7C351BBB64EAD9C013BEEA522EBFB }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID || secrets.AZUREAPPSERVICE_SUBSCRIPTIONID_ACD782705E174DA99081A81CDB89D075 }}
 
       - name: Deploy the tested ZIP to Windows App Service
         uses: azure/webapps-deploy@v3
