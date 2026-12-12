@@ -16,9 +16,11 @@ public class HomeController : Controller
         return View();
     }
 
+    [AcceptVerbs("GET", "POST")]
     [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
     public IActionResult Error()
     {
+        Response.StatusCode = StatusCodes.Status500InternalServerError;
         return View(new ErrorViewModel { RequestId = Activity.Current?.Id ?? HttpContext.TraceIdentifier });
     }
 }

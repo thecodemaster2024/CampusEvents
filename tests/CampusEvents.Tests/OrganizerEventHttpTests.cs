@@ -12,6 +12,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
@@ -32,7 +33,10 @@ public class OrganizerEventHttpTests
 		return clock;
 	}
 
-	private static WebApplicationFactory<Program> CreateHost(IsolatedSqlServerDatabase database, FakeTimeProvider clock)
+	private static WebApplicationFactory<Program> CreateHost(
+		IsolatedSqlServerDatabase database,
+		FakeTimeProvider clock,
+		HttpLogCapture? logCapture = null)
 	{
 		return new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
 		{
@@ -46,6 +50,10 @@ public class OrganizerEventHttpTests
 				{
 					["ConnectionStrings:DefaultConnection"] = database.ConnectionString
 				}));
+			if (logCapture is not null)
+			{
+				builder.ConfigureLogging(logging => logging.AddProvider(logCapture));
+			}
 			builder.ConfigureTestServices(services =>
 			{
 				services.RemoveAll<DbContextOptions<ApplicationDbContext>>();
@@ -956,7 +964,8 @@ public async Task RegisterAndCapacityEdit_CompetingPostsPreserveInvariant()
 public async Task OrganizerRegistration_OwnerForeignAndDualRoleScopesAreEnforced()
 {
 	await using var database = await IsolatedSqlServerDatabase.CreateAsync();
-	using var host = CreateHost(database, FixedClock());
+	using var logCapture = new HttpLogCapture();
+	using var host = CreateHost(database, FixedClock(), logCapture);
 	var (ownerId, otherId) = await AccountsAsync(host);
 	var categoryId = await CategoryAsync(database);
 	var draftId = await EventAsync(database, categoryId, ownerId, "Owned Draft", EventStatus.Draft);
@@ -992,6 +1001,11 @@ public async Task OrganizerRegistration_OwnerForeignAndDualRoleScopesAreEnforced
 	var foreign = await organizer.GetAsync($"/Events/Registrations/{foreignId}");
 	Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
 	Assert.DoesNotContain(ParticipantEmail, await foreign.Content.ReadAsStringAsync());
+	var deniedReadLog = Assert.Single(logCapture.AllMessages, message =>
+		message.Contains("Security action RegistrationRosterRead", StringComparison.Ordinal) &&
+		message.Contains($"on Event/{foreignId}", StringComparison.Ordinal) &&
+		message.Contains("NotFoundOrNotOwned", StringComparison.Ordinal));
+	Assert.DoesNotContain(ParticipantEmail, deniedReadLog, StringComparison.Ordinal);
 
 	using var participant = Browser(host);
 	await SignInAsync(participant, ParticipantEmail);
@@ -1003,6 +1017,11 @@ public async Task OrganizerRegistration_OwnerForeignAndDualRoleScopesAreEnforced
 	await SignInAsync(dualRole, OwnerEmail);
 	var dualRoleForeign = await dualRole.GetAsync($"/Events/Registrations/{foreignId}");
 	Assert.Equal(HttpStatusCode.OK, dualRoleForeign.StatusCode);
+	var dualRoleReadLog = Assert.Single(logCapture.AllMessages, message =>
+		message.Contains("Security action RegistrationRosterRead", StringComparison.Ordinal) &&
+		message.Contains($"on Event/{foreignId}", StringComparison.Ordinal) &&
+		message.Contains("CrossOwnerAdministratorException", StringComparison.Ordinal));
+	Assert.DoesNotContain(ParticipantEmail, dualRoleReadLog, StringComparison.Ordinal);
 	var roster = await dualRoleForeign.Content.ReadAsStringAsync();
 	Assert.Contains(ParticipantEmail, roster);
 	Assert.Contains("Current registrations", roster);
@@ -1147,7 +1166,8 @@ public async Task AdminCancel_MissingAntiforgeryTokenLeavesEventUnchanged()
 public async Task AdminEvents_PaginatesAllStatusesAndCancellationRetainsPageState()
 {
 	await using var database = await IsolatedSqlServerDatabase.CreateAsync();
-	using var host = CreateHost(database, FixedClock());
+	using var logCapture = new HttpLogCapture();
+	using var host = CreateHost(database, FixedClock(), logCapture);
 	var (ownerId, otherId) = await AccountsAsync(host);
 	await GrantAdministratorAsync(host, OwnerEmail);
 	var categoryId = await CategoryAsync(database);
@@ -1210,6 +1230,12 @@ public async Task AdminEvents_PaginatesAllStatusesAndCancellationRetainsPageStat
 	var response = await SendFormAsync(admin, $"/Admin/CancelEvent/{cancelledId}?page=2&pageSize=10", fields);
 	var destination = Location(response);
 	Assert.Equal("/Admin/Events", destination.AbsolutePath);
+	var cancellationLog = Assert.Single(logCapture.AllMessages, message =>
+		message.Contains("Security action AdministratorEventCancel", StringComparison.Ordinal) &&
+		message.Contains($"on Event/{cancelledId}", StringComparison.Ordinal) &&
+		message.Contains("Succeeded", StringComparison.Ordinal));
+	Assert.Contains($"by {ownerId}", cancellationLog, StringComparison.Ordinal);
+	Assert.DoesNotContain("Admin Event 10", cancellationLog, StringComparison.Ordinal);
 	var query = QueryHelpers.ParseQuery(destination.Query);
 	Assert.Equal("2", query["page"]);
 	Assert.Equal("10", query["pageSize"]);
@@ -1224,7 +1250,8 @@ public async Task AdminEvents_PaginatesAllStatusesAndCancellationRetainsPageStat
 public async Task OrganizerRole_GrantAndRemoveChangeMembershipOnly()
 {
 	await using var database = await IsolatedSqlServerDatabase.CreateAsync();
-	using var host = CreateHost(database, FixedClock());
+	using var logCapture = new HttpLogCapture();
+	using var host = CreateHost(database, FixedClock(), logCapture);
 	var (ownerId, _) = await AccountsAsync(host);
 	await GrantAdministratorAsync(host, OwnerEmail);
 	var categoryId = await CategoryAsync(database);
@@ -1243,6 +1270,13 @@ public async Task OrganizerRole_GrantAndRemoveChangeMembershipOnly()
 	var fields = new Dictionary<string, string> { ["__RequestVerificationToken"] = token };
 	var granted = await SendFormAsync(admin, $"/AdminUsers/GrantOrganizer/{participantId}", fields);
 	Assert.Equal("/AdminUsers", Location(granted).AbsolutePath);
+	var grantLog = Assert.Single(logCapture.AllMessages,
+		message => message.Contains("Security action OrganizerGrant", StringComparison.Ordinal));
+	Assert.Contains($"by {ownerId}", grantLog, StringComparison.Ordinal);
+	Assert.Contains($"on User/{participantId}", grantLog, StringComparison.Ordinal);
+	Assert.Contains("Succeeded", grantLog, StringComparison.Ordinal);
+	Assert.DoesNotContain(OwnerEmail, grantLog, StringComparison.Ordinal);
+	Assert.DoesNotContain(ParticipantEmail, grantLog, StringComparison.Ordinal);
 
 	using var promoted = Browser(host);
 	await SignInAsync(promoted, ParticipantEmail);
@@ -1251,6 +1285,13 @@ public async Task OrganizerRole_GrantAndRemoveChangeMembershipOnly()
 
 	var removed = await SendFormAsync(admin, $"/AdminUsers/RemoveOrganizer/{participantId}", fields);
 	Assert.Equal("/AdminUsers", Location(removed).AbsolutePath);
+	var removalLog = Assert.Single(logCapture.AllMessages,
+		message => message.Contains("Security action OrganizerRemoval", StringComparison.Ordinal));
+	Assert.Contains($"by {ownerId}", removalLog, StringComparison.Ordinal);
+	Assert.Contains($"on User/{participantId}", removalLog, StringComparison.Ordinal);
+	Assert.Contains("Succeeded", removalLog, StringComparison.Ordinal);
+	Assert.DoesNotContain(OwnerEmail, removalLog, StringComparison.Ordinal);
+	Assert.DoesNotContain(ParticipantEmail, removalLog, StringComparison.Ordinal);
 	using var demoted = Browser(host);
 	await SignInAsync(demoted, ParticipantEmail);
 	Assert.Equal("/Account/AccessDenied", Location(await demoted.GetAsync("/Events/Manage")).AbsolutePath);

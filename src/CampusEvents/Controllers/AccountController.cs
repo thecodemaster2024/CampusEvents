@@ -3,6 +3,7 @@ using CampusEvents.ViewModels;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace CampusEvents.Controllers;
 
@@ -10,11 +11,16 @@ public class AccountController : Controller
 {
 	private readonly UserManager<ApplicationUser> _userManager;
 	private readonly SignInManager<ApplicationUser> _signInManager;
+	private readonly ILogger<AccountController> _logger;
 
-	public AccountController(UserManager<ApplicationUser> userManager, SignInManager<ApplicationUser> signInManager)
+	public AccountController(
+		UserManager<ApplicationUser> userManager,
+		SignInManager<ApplicationUser> signInManager,
+		ILogger<AccountController> logger)
 	{
 		_userManager = userManager;
 		_signInManager = signInManager;
+		_logger = logger;
 	}
 
 	[HttpGet]
@@ -26,6 +32,7 @@ public class AccountController : Controller
 
 	[HttpPost]
 	[AllowAnonymous]
+	[EnableRateLimiting("account-post")]
 	[ValidateAntiForgeryToken]
 	public async Task<IActionResult> Register(RegisterViewModel model)
 	{
@@ -69,6 +76,7 @@ public class AccountController : Controller
 
 	[HttpPost]
 	[AllowAnonymous]
+	[EnableRateLimiting("account-post")]
 	[ValidateAntiForgeryToken]
 	public async Task<IActionResult> Login(LoginViewModel model)
 	{
@@ -89,6 +97,12 @@ public class AccountController : Controller
 			return RedirectToAction("Index", "Events");
 		}
 
+		var failureKind = result.IsLockedOut
+			? "LockedOut"
+			: result.IsNotAllowed ? "NotAllowed" : "InvalidCredentials";
+		_logger.LogWarning(
+			"Sign-in attempt failed with outcome {Outcome}; trace {TraceId}",
+			failureKind, HttpContext.TraceIdentifier);
 		ModelState.AddModelError(string.Empty, "Invalid login attempt.");
 
 		return View(model);

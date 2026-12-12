@@ -12,6 +12,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
@@ -21,6 +22,7 @@ public class AuthenticationHttpTests
 {
 	private const string ParticipantEmail = "student@example.test";
 	private const string ParticipantPassword = "CampusTestPassword1!";
+	private const string HttpLoggingPassword = "Http_Log_PasswordSecret1!";
 
 	private static FakeTimeProvider FixedClock()
 	{
@@ -31,7 +33,10 @@ public class AuthenticationHttpTests
 		return clock;
 	}
 
-	private static WebApplicationFactory<Program> CreateHost(IsolatedSqlServerDatabase database, FakeTimeProvider clock)
+	private static WebApplicationFactory<Program> CreateHost(
+		IsolatedSqlServerDatabase database,
+		FakeTimeProvider clock,
+		HttpLogCapture? logCapture = null)
 	{
 		return new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
 		{
@@ -48,6 +53,15 @@ public class AuthenticationHttpTests
 				{
 					["ConnectionStrings:DefaultConnection"] = database.ConnectionString
 				}));
+			if (logCapture is not null)
+			{
+				builder.ConfigureAppConfiguration((_, configuration) =>
+					configuration.AddInMemoryCollection(new Dictionary<string, string?>
+					{
+						["Logging:LogLevel:Microsoft.AspNetCore.HttpLogging.HttpLoggingMiddleware"] = "Information"
+					}));
+				builder.ConfigureLogging(logging => logging.AddProvider(logCapture));
+			}
 
 			// Replace the EF Core registration to use the same isolated database.
 			builder.ConfigureTestServices(services =>
@@ -196,25 +210,34 @@ public class AuthenticationHttpTests
 		throw new InvalidOperationException($"Missing antiforgery token on {getPath}");
 	}
 
-	private static async Task<HttpResponseMessage> RegisterThroughFormAsync(HttpClient browser, string email)
+	private static async Task<HttpResponseMessage> RegisterThroughFormAsync(
+		HttpClient browser,
+		string email,
+		string displayName = "New Student",
+		string password = ParticipantPassword,
+		string queryString = "")
 	{
 		var token = await AntiforgeryTokenAsync(browser, "/Account/Register");
-		return await browser.PostAsync("/Account/Register", new FormUrlEncodedContent(
+		return await browser.PostAsync($"/Account/Register{queryString}", new FormUrlEncodedContent(
 			new Dictionary<string, string>
 			{
-				["DisplayName"] = "New Student",
+				["DisplayName"] = displayName,
 				["Email"] = email,
-				["Password"] = ParticipantPassword,
-				["ConfirmPassword"] = ParticipantPassword,
+				["Password"] = password,
+				["ConfirmPassword"] = password,
 				["__RequestVerificationToken"] = token
 			}));
 	}
 
 	private static async Task<HttpResponseMessage> LoginAttemptAsync(
-		HttpClient browser, string email, string password, string? returnUrl = null)
+		HttpClient browser,
+		string email,
+		string password,
+		string? returnUrl = null,
+		string queryString = "")
 	{
 		var token = await AntiforgeryTokenAsync(browser, "/Account/Login");
-		return await browser.PostAsync("/Account/Login", new FormUrlEncodedContent(
+		return await browser.PostAsync($"/Account/Login{queryString}", new FormUrlEncodedContent(
 			new Dictionary<string, string>
 			{
 				["Email"] = email,
@@ -222,6 +245,77 @@ public class AuthenticationHttpTests
 				["ReturnUrl"] = returnUrl ?? string.Empty,
 				["__RequestVerificationToken"] = token
 			}));
+	}
+
+	[Theory]
+	[InlineData("/Account/Login")]
+	[InlineData("/Account/Register")]
+	public async Task AccountFormPosts_AreRateLimitedAfterFiveRequests(string path)
+	{
+		await using var database = await IsolatedSqlServerDatabase.CreateAsync();
+		using var logCapture = new HttpLogCapture();
+		using var host = CreateHost(database, FixedClock(), logCapture);
+		using var browser = CreateBrowserClient(host);
+		const string queryString = "?HTTP_LOG_QUERY_SECRET=not-for-logs";
+
+		if (path == "/Account/Login")
+		{
+			for (var attempt = 0; attempt < 5; attempt++)
+			{
+				using var response = await LoginAttemptAsync(
+					browser, "HTTP_LOG_EMAIL_SECRET@example.test", HttpLoggingPassword, queryString: queryString);
+				Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+			}
+
+			using var limited = await LoginAttemptAsync(
+				browser, "HTTP_LOG_EMAIL_SECRET@example.test", HttpLoggingPassword, queryString: queryString);
+			Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+			Assert.True(limited.Headers.Contains("Retry-After"));
+			Assert.Contains("Too many attempts. Please try again later.", await limited.Content.ReadAsStringAsync());
+
+			using var freshPartition = await RegisterThroughFormAsync(
+				browser, "fresh-partition@example.test", queryString: queryString);
+			RedirectLocation(freshPartition);
+		}
+		else
+		{
+			for (var attempt = 0; attempt < 5; attempt++)
+			{
+				using var response = await RegisterThroughFormAsync(
+					browser, $"allowed-{attempt}@example.test", "HTTP_LOG_ROSTER_SECRET",
+					password: HttpLoggingPassword);
+				RedirectLocation(response);
+			}
+
+			const string blockedEmail = "HTTP_LOG_BLOCKED_EMAIL@example.test";
+			using var limited = await RegisterThroughFormAsync(
+				browser, blockedEmail, "HTTP_LOG_ROSTER_SECRET",
+				password: HttpLoggingPassword, queryString: queryString);
+			Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+			Assert.True(limited.Headers.Contains("Retry-After"));
+			Assert.Contains("Too many attempts. Please try again later.", await limited.Content.ReadAsStringAsync());
+
+			using var freshPartition = await LoginAttemptAsync(
+				browser, "fresh-partition@example.test", ParticipantPassword, queryString: queryString);
+			Assert.Equal(HttpStatusCode.OK, freshPartition.StatusCode);
+
+			using var scope = host.Services.CreateScope();
+			var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+			Assert.False(await users.Users.AnyAsync(user => user.Email == blockedEmail));
+			Assert.Equal(5, await users.Users.CountAsync());
+		}
+
+		var rateLimitLog = Assert.Single(logCapture.Messages, message => message.Contains("StatusCode: 429"));
+		Assert.Contains("Method: POST", rateLimitLog);
+		Assert.Contains($"Path: {path}", rateLimitLog);
+		Assert.Contains("Duration:", rateLimitLog);
+		Assert.DoesNotContain("HTTP_LOG_QUERY_SECRET", rateLimitLog);
+		Assert.DoesNotContain("HTTP_LOG_EMAIL_SECRET", rateLimitLog);
+		Assert.DoesNotContain(HttpLoggingPassword, rateLimitLog);
+		Assert.DoesNotContain("HTTP_LOG_ROSTER_SECRET", rateLimitLog);
+		Assert.DoesNotContain("HTTP_LOG_BLOCKED_EMAIL", rateLimitLog);
+		Assert.DoesNotContain("__RequestVerificationToken", rateLimitLog);
+		Assert.DoesNotContain("Cookie:", rateLimitLog);
 	}
 
 	[Fact]
@@ -247,7 +341,8 @@ public class AuthenticationHttpTests
 	public async Task UnknownEmail_AndWrongPassword_ShowSameGenericLoginError()
 	{
 		await using var database = await IsolatedSqlServerDatabase.CreateAsync();
-		using var host = CreateHost(database, FixedClock());
+		using var logCapture = new HttpLogCapture();
+		using var host = CreateHost(database, FixedClock(), logCapture);
 		await CreateParticipantAsync(host);
 		using var browser = CreateBrowserClient(host);
 
@@ -259,6 +354,18 @@ public class AuthenticationHttpTests
 		Assert.Equal(HttpStatusCode.OK, wrong.StatusCode);
 		Assert.Contains("Invalid login attempt.", await unknown.Content.ReadAsStringAsync());
 		Assert.Contains("Invalid login attempt.", await wrong.Content.ReadAsStringAsync());
+		var failureLogs = logCapture.AllMessages
+			.Where(message => message.Contains("Sign-in attempt failed", StringComparison.Ordinal))
+			.ToArray();
+		Assert.Equal(2, failureLogs.Length);
+		Assert.All(failureLogs, message =>
+		{
+			Assert.Contains("InvalidCredentials", message, StringComparison.Ordinal);
+			Assert.DoesNotContain("unknown@example.test", message, StringComparison.Ordinal);
+			Assert.DoesNotContain(ParticipantEmail, message, StringComparison.Ordinal);
+			Assert.DoesNotContain(ParticipantPassword, message, StringComparison.Ordinal);
+			Assert.DoesNotContain("IncorrectPassword1!", message, StringComparison.Ordinal);
+		});
 		var denied = await browser.GetAsync("/Participant");
 		Assert.Equal("/Account/Login", RedirectLocation(denied).AbsolutePath);
 	}

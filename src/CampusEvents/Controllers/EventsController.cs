@@ -1,6 +1,7 @@
 using CampusEvents.Data;
 using CampusEvents.Models;
 using CampusEvents.Security;
+using CampusEvents.Services;
 using CampusEvents.ViewModels;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -348,11 +349,17 @@ public async Task<IActionResult> Publish(int id)
 	var organizer = await _userManager.GetUserAsync(User);
 	if (organizer is null) return Challenge();
 
-	var eventItem = await _context.Events.FirstOrDefaultAsync(item => item.Id == id && item.OrganizerId == organizer.Id);
-	if (eventItem is null) return EventNotFound();
+	await using var transaction = await _context.Database.BeginTransactionAsync();
+	var eventItem = await EventWriteLock.LoadAsync(_context, id);
+	if (eventItem is null || eventItem.OrganizerId != organizer.Id)
+	{
+		await transaction.RollbackAsync();
+		return EventNotFound();
+	}
 
 	if (eventItem.Status != EventStatus.Draft)
 	{
+		await transaction.RollbackAsync();
 		TempData["ErrorMessage"] = "Only a Draft Event can be published.";
 		return RedirectToAction(nameof(Manage));
 	}
@@ -360,12 +367,14 @@ public async Task<IActionResult> Publish(int id)
 	var now = _timeProvider.GetLocalNow().DateTime;
 	if (eventItem.StartDateTime <= now)
 	{
+		await transaction.RollbackAsync();
 		TempData["ErrorMessage"] = "A Draft Event can be published only before its start date and time.";
 		return RedirectToAction(nameof(Manage));
 	}
 
 	eventItem.Status = EventStatus.Published;
 	await _context.SaveChangesAsync();
+	await transaction.CommitAsync();
 	TempData["StatusMessage"] = $"{eventItem.Title} was published.";
 	return RedirectToAction(nameof(Manage));
 }
@@ -377,11 +386,17 @@ public async Task<IActionResult> Cancel(int id)
 	var organizer = await _userManager.GetUserAsync(User);
 	if (organizer is null) return Challenge();
 
-	var eventItem = await _context.Events.FirstOrDefaultAsync(item => item.Id == id && item.OrganizerId == organizer.Id);
-	if (eventItem is null) return EventNotFound();
+	await using var transaction = await _context.Database.BeginTransactionAsync();
+	var eventItem = await EventWriteLock.LoadAsync(_context, id);
+	if (eventItem is null || eventItem.OrganizerId != organizer.Id)
+	{
+		await transaction.RollbackAsync();
+		return EventNotFound();
+	}
 
 	if (eventItem.Status != EventStatus.Published)
 	{
+		await transaction.RollbackAsync();
 		TempData["ErrorMessage"] = "Only a Published Event can be cancelled.";
 		return RedirectToAction(nameof(Manage));
 	}
@@ -389,12 +404,14 @@ public async Task<IActionResult> Cancel(int id)
 	var now = _timeProvider.GetLocalNow().DateTime;
 	if (eventItem.StartDateTime <= now)
 	{
+		await transaction.RollbackAsync();
 		TempData["ErrorMessage"] = "A Published Event can be cancelled only before it starts.";
 		return RedirectToAction(nameof(Manage));
 	}
 
 	eventItem.Status = EventStatus.Cancelled;
 	await _context.SaveChangesAsync();
+	await transaction.CommitAsync();
 	TempData["StatusMessage"] = $"{eventItem.Title} was cancelled.";
 	return RedirectToAction(nameof(Manage));
 }
@@ -467,13 +484,10 @@ public async Task<IActionResult> DeleteConfirmed(int id)
 	return RedirectToAction(nameof(Manage));
 }
 
-private Task<Event?> LoadOwnedEventForUpdateAsync(int id, string organizerId)
+private async Task<Event?> LoadOwnedEventForUpdateAsync(int id, string organizerId)
 {
-	return _context.Events.FromSql($@"
-			SELECT *
-			FROM [Events] WITH (UPDLOCK, HOLDLOCK)
-			WHERE [Id] = {id}
-			  AND [OrganizerId] = {organizerId}").SingleOrDefaultAsync();
+	var eventItem = await EventWriteLock.LoadAsync(_context, id);
+	return eventItem?.OrganizerId == organizerId ? eventItem : null;
 }
 [HttpGet]
 [Authorize(Roles = RoleNames.Organizer)]
@@ -491,12 +505,23 @@ public async Task<IActionResult> Registrations(int id)
 		.AsNoTracking()
 		.Where(eventItem => eventItem.Id == id &&
 			(eventItem.OrganizerId == organizer.Id || hasAdministratorAccess))
-		.Select(eventItem => new { eventItem.Id, eventItem.Title, eventItem.Capacity })
+		.Select(eventItem => new { eventItem.Id, eventItem.Title, eventItem.Capacity, eventItem.OrganizerId })
 		.SingleOrDefaultAsync();
 
 	if (eventInfo is null)
 	{
+		_logger.LogWarning(
+			"Security action {Action} by {ActorId} on Event/{TargetId}: {Outcome}; trace {TraceId}",
+			"RegistrationRosterRead", organizer.Id, id, "NotFoundOrNotOwned", HttpContext.TraceIdentifier);
 		return EventNotFound();
+	}
+
+	if (hasAdministratorAccess && eventInfo.OrganizerId != organizer.Id)
+	{
+		_logger.LogInformation(
+			"Security action {Action} by {ActorId} on Event/{TargetId}: {Outcome}; trace {TraceId}",
+			"RegistrationRosterRead", organizer.Id, eventInfo.Id,
+			"CrossOwnerAdministratorException", HttpContext.TraceIdentifier);
 	}
 
 	var participants = await _context.Registrations
