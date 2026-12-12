@@ -113,5 +113,20 @@ Get-FileHash .\artifacts\CampusEvents-Release.zip -Algorithm SHA256
 
 Keep generated output out of source control. Record the source revision, digest,
 build/test results, and unresolved deployment controls. Deployment and live
-acceptance (`AC-012`) require the approved Lesson 10 host and operator; local
-publication or CI alone does not satisfy that criterion.
+acceptance (`AC-012`) require a healthy deployed application and observed live
+acceptance; local publication or CI alone does not satisfy that criterion.
+
+### Latest Azure deployment status
+
+On 2026-12-12, [CEMS Azure Deploy run #4](https://github.com/thecodemaster2024/CampusEvents/actions/runs/49020303831)
+built commit `c66c94312d73840784e6b5ed02d2290189402fda`; all 81 tests passed
+(0 failed, 0 skipped), and Azure OIDC authentication and ZIP deployment
+succeeded. The release ZIP SHA-256 was
+`995674F0AC97D1368F641C81E413A0BB95590607800A187DA93B77EB99832FC0`.
+However, the live `/Events` smoke test returned HTTP 500, so the workflow
+failed and this is **not a verified working deployment**. Do not use the
+endpoint as the capstone's working URL until the failure is diagnosed and live
+acceptance passes.
+
+Last observed endpoint (currently unhealthy):
+`https://cems-codemaster2024-hqc0fmf7bebcdtg5.belgiumcentral-01.azurewebsites.net/Events`.

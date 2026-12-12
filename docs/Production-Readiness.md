@@ -1,9 +1,10 @@
 # Production readiness and operational control register
 
 This register records bounded evidence and unresolved operating decisions. A
-local test does not verify a production host. No institutional owner, approved
-host, retention rule, time-zone policy, or recovery objective has been supplied;
-those decisions are not inferred here.
+local test does not verify a production host. An Azure App Service target now
+exists, but its latest deployment returns HTTP 500. No institutional owner,
+approved operating policy, retention rule, time-zone policy, or recovery
+objective has been supplied; those decisions are not inferred here.
 
 ## Status vocabulary
 
@@ -22,13 +23,13 @@ Each follow-up names a responsible role. The individual is recorded as
 
 | Configuration or asset | Development source / observed state | Production source or owner | Review and status |
 | --- | --- | --- | --- |
-| `ConnectionStrings:DefaultConnection` | User Secrets; tests use isolated SQL Server databases | Host secret store or approved managed identity | **BLOCKED—HOST NOT SPECIFIED**. Deployment operator/DBA (individual not designated): identify the target and approved runtime credential. |
+| `ConnectionStrings:DefaultConnection` | User Secrets; tests use isolated SQL Server databases | Azure App Service `https://cems-codemaster2024-hqc0fmf7bebcdtg5.belgiumcentral-01.azurewebsites.net`; exact effective production value/target has not been verified | **INCONCLUSIVE**. Run #4 deployed the Release ZIP, but `GET /Events` returned HTTP 500. Deployment operator/DBA (individuals not designated): verify protected configuration, target identity, SQL reachability and runtime access without exposing values. |
 | `SeedAccounts:*` | Development-only Identity seed settings | Must not be deployed as production seed credentials | **VERIFIED** in application code. Application maintainer (individual not designated): retain the Development-only gate. |
-| `ASPNETCORE_ENVIRONMENT` | Test hosts use `Testing`; local development uses Development | Approved host configuration | **BLOCKED—HOST NOT SPECIFIED**. Deployment operator (individual not designated): set and verify the host environment. |
+| `ASPNETCORE_ENVIRONMENT` | Test hosts use `Testing`; local development uses Development | Azure App Service exists; effective Production setting has not been independently verified | **NOT VERIFIED**. Deployment operator (individual not designated): verify the environment and safe startup behavior without enabling Development seeding. |
 | Application time zone and DST policy | `TimeProvider.GetLocalNow()` and local wall-clock `DateTime` are inherited; tests use fixed UTC−04 | Institution-approved time-zone identifier and DST policy | **BLOCKED—POLICY UNDECIDED**. Product/data owner (individual not designated): approve wall-clock interpretation and DST behavior. |
 | Identity cookie | ASP.NET Core Identity cookie defaults with configured Login and AccessDenied paths | Host security owner | **NOT VERIFIED**. Host security owner (individual not designated): approve Secure/SameSite/lifetime/renewal behavior against HTTPS. |
-| Data Protection key ring | No production persistence configuration observed | Protected persistent storage, key encryption and custodian | **BLOCKED—HOST NOT SPECIFIED**. Host security owner (individual not designated): define storage, sharing, rotation, backup and recovery. |
-| Proxy, TLS, ports, SQL network | No forwarded-header middleware is configured; do not trust arbitrary forwarded headers | Approved proxy list, TLS termination and restricted SQL network | **BLOCKED—HOST NOT SPECIFIED**. Infrastructure operator (individual not designated): document trusted proxies, TLS and allowed network paths. |
+| Data Protection key ring | No production persistence configuration observed | Azure App Service host exists; persistent key storage and custodian remain unverified | **BLOCKED—POLICY UNDECIDED**. Host security owner (individual not designated): define storage, sharing, rotation, backup and recovery. |
+| Proxy, TLS, ports, SQL network | No forwarded-header middleware is configured; do not trust arbitrary forwarded headers | Azure App Service target exists; effective TLS and SQL network configuration has not been independently verified | **NOT VERIFIED**. Infrastructure operator (individual not designated): document trusted proxies, TLS, outbound IP rules and allowed SQL network paths. |
 | HTTP log sink | HTTP middleware logs method, path, status and duration | Approved restricted sink | Code path verified locally; sink access and retention **BLOCKED—POLICY UNDECIDED**. Application/host operator (individuals not designated): approve access and retention. |
 
 ## Authority and privilege boundaries
@@ -39,12 +40,12 @@ Server administrator.
 
 | Authority | Responsibility | Must not be implicitly granted | Status / follow-up |
 | --- | --- | --- | --- |
-| Application runtime SQL principal | Required normal-request EF Core and Identity reads/writes | `sa`, `sysadmin`, unrestricted schema changes, routine `db_owner` | **NOT VERIFIED**. Deployment operator/DBA (individuals not designated): test actual request permissions and document the principal. |
-| Migration/deployment SQL principal | Apply reviewed EF Core migrations during an approved release | Routine web-request use | **NOT VERIFIED**. Deployment operator/DBA (individuals not designated): provision and test separately. |
-| SQL Server instance administrator / DBA | Instance administration, account provisioning, backup and restore | Automatic use as the application's SQL connection | **BLOCKED—HOST NOT SPECIFIED**. DBA (individual not designated): identify instance authority and escalation path. |
+| Application runtime SQL principal | Required normal-request EF Core and Identity reads/writes | `sa`, `sysadmin`, unrestricted schema changes, routine `db_owner` | **NOT VERIFIED**. Earlier operator checks reported `db_datareader`/`db_datawriter` membership, but hosted application connectivity and effective permissions have not been established. Deployment operator/DBA (individuals not designated): verify using approved requests and document the principal. |
+| Migration/deployment SQL principal | Apply reviewed EF Core migrations during an approved release | Routine web-request use | **NOT VERIFIED**. Earlier operator checks reported four applied migration-history entries; separate migration authority and current schema compatibility still require confirmation. |
+| SQL Server instance administrator / DBA | Instance administration, account provisioning, backup and restore | Automatic use as the application's SQL connection | **NOT VERIFIED**. Azure SQL resources exist; DBA authority and escalation path have not been recorded. |
 | Identity/security authority | Privileged-account provisioning and governance | Automatic equivalence with Organizer or CEMS Administrator | **BLOCKED—POLICY UNDECIDED**. Security authority (individual not designated): approve role-grant review and self-grant controls. |
 | Data/privacy owner | Approve participant-data use, retention and incident disclosure | Authority merely because someone can query SQL | **BLOCKED—POLICY UNDECIDED**. Data/privacy owner (individual not designated): approve access, retention and notification policy. |
-| Host process identity | Run the application with minimum file, key-ring, socket and log permissions | Interactive administration or broad host privileges | **BLOCKED—HOST NOT SPECIFIED**. Host operator (individual not designated): document and verify service identity. |
+| Host process identity | Run the application with minimum file, key-ring, socket and log permissions | Azure App Service exists; effective process identity and permissions have not been verified | **NOT VERIFIED**. Host operator (individual not designated): document and verify service identity. |
 
 ## Data-purpose and exposure inventory
 
@@ -76,20 +77,21 @@ Administrator cancellation.
 | `OPS-SECURITY-EVENTS` | **VERIFIED** | Test-only captures check failed-login, role grant/removal, foreign roster refusal/dual-role read and Admin cancellation event metadata and excluded PII/secrets. | Security/operations owner (individual not designated): approve restricted production log access and review. |
 | `OPS-EVENT-LOCK-REUSE` | **INCONCLUSIVE** | SQL Server `UPDLOCK, HOLDLOCK` Event acquisition is centralized and reused inside transactions by Registration, Event lifecycle/Edit/Delete and cancellation writers. Existing relational tests cover Register/capacity-edit ordering and capacity invariants, but do not observe every required blocked/unblocked schedule in both orders. | Application maintainer (individual not designated): maintain transaction-before-lock protocol and add controlled paired schedules for the remaining lifecycle/cancellation pairs. |
 | `OPS-SUPPLY` | **VERIFIED** | On 2026-12-11, .NET SDK 11.0.101 listed direct/transitive graphs for both projects and found no vulnerable packages from `https://api.nuget.org/v3/index.json`. | Release maintainer (individual not designated): rerun the audit for the committed release and review future advisories. |
-| `OPS-RELEASE` | **NOT VERIFIED** | Release published and packaged locally from the uncommitted `lesson-09` working tree; SHA-256 `839C86969898DBD605639B573DD4C3A8CEF94D5AF75431447CEAB0B053E198AA`. No commit is associated and remote CI has not run. | Release maintainer (individual not designated): after the manual commit, rebuild/test/package that revision, record its digest and CI result. |
+| `OPS-RELEASE` | **PARTIAL** | GitHub Actions run #4 built and tested commit `c66c94312d73840784e6b5ed02d2290189402fda`, 81/81 tests passed, and uploaded the Release ZIP with SHA-256 `995674F0AC97D1368F641C81E413A0BB95590607800A187DA93B77EB99832FC0`. OIDC deployment succeeded; live `/Events` returned HTTP 500. | Release maintainer (individual not designated): retain the passing CI evidence; after fixing the live failure, redeploy and record successful smoke and acceptance evidence. |
 
 ## Recovery, incident response, and deployment decision
 
 | Control | Decision | Evidence or blocker | Responsible follow-up |
 | --- | --- | --- | --- |
 | `OPS-SQL-PRIVILEGES` | **NOT VERIFIED** | Runtime/migration principal separation has not been tested against an approved host/database. | Deployment operator/DBA (individuals not designated): approve principals and least-privilege checks. |
-| `OPS-RECOVERY` | **BLOCKED—HOST NOT SPECIFIED** | No approved backup/restore target or rehearsal environment. | DBA/backup operator (individual not designated): set RPO/RTO, authorize an isolated rehearsal, record restore validation. |
+| `OPS-RECOVERY` | **BLOCKED—POLICY UNDECIDED** | No approved backup/restore target, RPO/RTO or rehearsal evidence. | DBA/backup operator (individual not designated): set RPO/RTO, authorize an isolated rehearsal, record restore validation. |
 | `OPS-INCIDENT` | **BLOCKED—POLICY UNDECIDED** | Procedures are drafted, but institutional incident contacts, notification rules and authority are unknown. | Security/operations owner and data/privacy owner (individuals not designated): approve contacts, containment and notification decisions. |
-| `NFR-SEC-005-HOST` | **BLOCKED—HOST NOT SPECIFIED** | Production-host unexpected-error smoke test cannot be performed without an approved host. | Deployment operator (individual not designated): identify host and repeat the safe 500 test. |
+| `NFR-SEC-005-HOST` | **NOT VERIFIED** | Azure host exists; deployment run #4's `/Events` request returned HTTP 500. This does not establish whether the response was the expected safe error page or a successful application health check. | Deployment operator (individual not designated): diagnose the live failure using protected logs and verify the generic-error behavior safely. |
 | `OPS-EVENT-LOCK-SCHEDULES` | **INCONCLUSIVE** | Shared lock protocol and existing Register/capacity-edit concurrency tests pass; no controlled SQL Server observation has yet proved each required cross-workflow blocked/unblocked schedule in both orders. | Application maintainer (individual not designated): add/execute bounded deterministic schedules or record the specific diagnostic and outcomes. |
 | Accessibility, browser compatibility, performance and manual persistence | **NOT VERIFIED** | No approved two-browser/viewport/performance environment or manual evidence supplied. | QA/product owner (individual not designated): perform the documented manual checks and record observations. |
-| `AC-012` deployment acceptance | **BLOCKED—HOST NOT SPECIFIED** | Local Release/CI evidence cannot establish deployment or live acceptance. | Instructor/deployment owner (individual not designated): approve the Lesson 10 host and execute live smoke checks. |
+| `AC-012` deployment acceptance | **INCONCLUSIVE** | [CEMS Azure Deploy run #4](https://github.com/thecodemaster2024/CampusEvents/actions/runs/49020303831), commit `c66c94312d73840784e6b5ed02d2290189402fda`: OIDC and ZIP deployment succeeded, but `/Events` returned HTTP 500. No deployed actor acceptance has passed. | Deployment operator/instructor (individuals not designated): diagnose the HTTP 500, then execute live smoke and actor-acceptance checks. |
 
-No production deployment is approved by this register. Local evidence is scoped
-to the test environment; unresolved authorities and policies remain explicit
-release gates.
+An Azure deployment has occurred, but it is not accepted or production-ready:
+the live catalog failed with HTTP 500 and actor acceptance has not passed.
+Institutional authorities and unresolved policies remain explicit release
+gates.

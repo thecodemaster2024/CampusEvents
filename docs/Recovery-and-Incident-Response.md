@@ -1,10 +1,22 @@
 # Recovery and incident response
 
 These procedures are preparation material, not proof of a recovery rehearsal
-or production incident authority. The approved host, RPO/RTO, contacts, and
-institutional notification policy are not specified; the designated owners
-must fill those decisions before production operation. Never use real
-participant data in a classroom rehearsal.
+or production incident authority. An Azure App Service exists, but its
+operational approval, RPO/RTO, contacts, and institutional notification policy
+are not documented; the designated owners must fill those decisions before
+production operation. Never use real participant data in a classroom
+rehearsal.
+
+## Current observed service state
+
+On 2026-12-12, the Azure App Service endpoint
+`https://cems-codemaster2024-hqc0fmf7bebcdtg5.belgiumcentral-01.azurewebsites.net/Events`
+was the target of run #4 for commit `c66c94312d73840784e6b5ed02d2290189402fda`.
+OIDC login and ZIP deployment completed, but the live `/Events` request
+returned HTTP 500. The failure cause has not been established, and no database
+restore or recovery action has been performed. Use the initial safe-diagnosis
+steps below and preserve sanitized evidence; do not change the database
+target, restore data, or expose configuration values without approval.
 
 ## Outage and database-recovery runbook
 

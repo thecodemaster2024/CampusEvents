@@ -92,7 +92,20 @@ Using approved disposable accounts and test records:
 
 ## Current handoff state
 
-No approved production host, named individuals, production database, or
-institutional operating policy is supplied. Therefore this document is a
-prepared procedure only; it is not evidence that a release was deployed or
-approved. Deployment and live acceptance remain for Lesson 10.
+An Azure App Service deployment has been observed at
+`https://cems-codemaster2024-hqc0fmf7bebcdtg5.belgiumcentral-01.azurewebsites.net`,
+but this SOP is not an authorization or acceptance record. On 2026-12-12,
+[CEMS Azure Deploy run #4](https://github.com/thecodemaster2024/CampusEvents/actions/runs/49020303831)
+for commit `c66c94312d73840784e6b5ed02d2290189402fda` passed CI (81 tests),
+authenticated with OIDC, and reported a successful ZIP deployment. The live
+`/Events` smoke test returned HTTP 500 and the workflow failed. The cause is
+unknown; no live actor acceptance has passed.
+
+The run recorded Release ZIP SHA-256
+`995674F0AC97D1368F641C81E413A0BB95590607800A187DA93B77EB99832FC0`.
+Deployment, database, network, and production-setting follow-up must use
+protected diagnostics and the approved target; do not copy secret values into
+logs or evidence. Named approvers/operators, approved cost, backup/recovery
+target, RPO/RTO, key-ring custody and institutional operating policies remain
+unrecorded. Treat the release as **deployed but not accepted** until the live
+failure is resolved and verification is completed.
